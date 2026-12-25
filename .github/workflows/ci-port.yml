@@ -1,0 +1,75 @@
+name: ci-port
+on:
+  push:
+    branches: [ci-port]
+permissions:
+  contents: read
+concurrency:
+  group: ci-port
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      M: CslibFrontier.GameTheory.NetworkFormation.RingMulticast CslibFrontier.GameTheory.NetworkFormation.RingMulticastPoS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc; df -h /
+      - uses: ./.github/actions/install-lean
+      - name: Restore public caches
+        run: scripts/cache/ensure.sh
+      - name: Build the ring game
+        run: lake build --wfail --iofail CslibFrontier.GameTheory.NetworkFormation.RingMulticast
+      - name: Build the upper bound
+        run: lake build --wfail --iofail CslibFrontier.GameTheory.NetworkFormation.RingMulticastPoS
+      - name: Axioms and statements
+        run: |
+          cat > "$RUNNER_TEMP/Ax.lean" <<'L'
+          import CslibFrontier.GameTheory.NetworkFormation.RingMulticastPoS
+          open Cslib.GameTheory
+          #print axioms RingMulticast.exists_forall_isMyopicOutcome_socialCost_le
+          #print axioms RingMulticast.isLeast_four_thirds
+          #check @RingMulticast.exists_forall_isMyopicOutcome_socialCost_le
+          #check @RingMulticast.isLeast_four_thirds
+          L
+          lake env lean "$RUNNER_TEMP/Ax.lean" | tee ax.txt
+          ! grep -E 'sorryAx|ofReduceBool|trustCompiler' ax.txt
+          rm ax.txt
+      - name: Results registry entry
+        run: |
+          lake build --wfail --iofail CslibFrontierResults.Entries.RingMulticast
+          python3 -B scripts/results_registry.py --from-source | tail -20
+      - name: Proof lengths
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/proof_lengths.py --base HEAD^
+      - name: Hygiene
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/check_hygiene.py --check-simp
+      - name: Bibliography
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/check_bib_sources.py --check
+      - name: Namespaces
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/check_root_namespaces.py --base HEAD^
+      - name: PR chatter in docs
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/check_docs.py --pr-chatter --base HEAD^
+      - name: Changed files
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/check_changed_files.py --base HEAD^ --source-only
+      - name: Style
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/lint_style.py $M
+      - name: Declaration linters
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/quick_check.py --lint-only --base HEAD^
+      - name: Unused imports and dead code
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/frontier_lint.py dead-code --pure-imports --base HEAD^
+      - name: Duplicate declarations
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/parallel_defs.py --theorems --base HEAD^ --no-build-check
